@@ -1,0 +1,7 @@
+project_name: "your_project_name"
+link_column: "your_video_link"
+label_column: "your_label"
+labels:
+  - A
+  - B
+  - C
