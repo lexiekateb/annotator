@@ -2,11 +2,12 @@
 
 ## Usage
 1. clone the repository
-`pip install streamlit pandas pyyaml`
-`streamlit run app.py`
+2. `pip install streamlit pandas pyyaml`
+3. `streamlit run app.py`
 
-Streamlit should open a localhost browser tab that will run the app
-Can also be deployed natively, but I find the localhost the easiest
+Streamlit should open a localhost browser tab that will run the app.
+Can also be deployed natively, but I find the localhost the easiest.
+
 
 To do manual labeling:
 1. (optional) upload YAML file
@@ -17,6 +18,8 @@ To do manual labeling:
 
 ### CSV format
 A CSV must have some sort of link to the content you want to annotate. If annotating TikToks, a simple column of just TikTok ids works best. TikTok requires specific embedding in an iFrame that breaks with a simple link to the TikTok.
+
+You do not need to have a predetermined column for your labels. Whatever you set your label column to be in the side menu, that is the column name for your labels when you download the CSV. 
 
 ### YAML format
 You can use a YAML file to automatically fill settings from a previous project.

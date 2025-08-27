@@ -98,7 +98,7 @@ from streamlit.components.v1 import html as st_html
 # prefers TikTok embedding if user provides a tiktok_id
 # if external_only is True, do not attempt any embed
 # update this height to 
-def render_video(tiktok_id: Optional[str] = None, url: str = "", *, height: int = 760, external_only: bool = False):
+def render_video(tiktok_id: Optional[str] = None, url: str = "", *, height: int = 700, external_only: bool = False):
     if external_only:
         st.warning("External viewing mode is ON. Use the button below to open the video in a new tab.")
         return
@@ -226,8 +226,6 @@ def main():
     st.set_page_config(page_title=APP_TITLE, page_icon="🎛️", layout="wide")
     init_session()
 
-    st.title(APP_TITLE)
-
     with st.sidebar:
         st.header("Project Settings")
         yaml_file = st.file_uploader("YAML profile (optional)", type=["yaml","yml"])
@@ -309,7 +307,6 @@ def main():
     left, right = st.columns([3, 2], gap="large")
 
     with left:
-        st.subheader("Viewer")
         st.markdown(f"**Row:** {i+1} / {len(df)}  •  **Label column:** `{cfg.label_column}`   •  **TikTok ID:** {tiktok_id}")
 
         render_video(tiktok_id=tiktok_id, url=url, external_only=st.session_state.external_mode)
