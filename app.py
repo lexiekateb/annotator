@@ -23,11 +23,16 @@ class ProjectConfig:
     project_name: str = "default_project"
     csv_path: Optional[str] = None
     link_column: str = DEFAULT_LINK_COL
-    label_column: str = DEFAULT_LABEL_COL
-    id_column: str = DEFAULT_ID_COL
+    label_columns: List[str] = None  # type: ignore
+    prompts: List[str] = None  # type: ignore
     labels: List[str] = None  # type: ignore
+    id_column: str = DEFAULT_ID_COL
 
     def ensure_defaults(self):
+        if self.label_columns is None:
+            self.label_columns = [DEFAULT_LABEL_COL]
+        if self.prompts is None:
+            self.prompts = []
         if self.labels is None or len(self.labels) == 0:
             self.labels = ["A", "B", "C"]
 
@@ -44,8 +49,8 @@ def load_yaml_profile(file_bytes: bytes) -> ProjectConfig:
     cfg = ProjectConfig(
         project_name=data.get("project_name", "default_project"),
         link_column=data.get("link_column", DEFAULT_LINK_COL),
-        label_column=data.get("label_column", DEFAULT_LABEL_COL),
-        id_column=data.get("id_column", DEFAULT_ID_COL),
+        label_columns=data.get("label_columns", []),
+        prompts=data.get("prompts", []),
         labels=data.get("labels", ["A", "B", "C"]),
     )
     cfg.ensure_defaults()
@@ -172,14 +177,16 @@ def ensure_columns(df: pd.DataFrame, label_col: str) -> pd.DataFrame:
         df[label_col] = ""
     return df
 
-def first_unlabeled_index(df: pd.DataFrame, label_col: str) -> int:
-    mask = df[label_col].isna() | (df[label_col] == "")
-    if mask.any():
-        return int(mask.idxmax())
-    return 0
+def first_unlabeled_index(df: pd.DataFrame, label_cols: List[str]) -> int:
+    for col in label_cols:
+        if df[col].isna().all() or (df[col] == "").all():
+            return 0
+        else:
+            return int(df.index[(df[col].isna()) | (df[col] == "")][0])
 
-def next_unlabeled_index(df: pd.DataFrame, label_col: str, start_idx: int) -> Optional[int]:
-    mask = df[label_col].isna() | (df[label_col] == "")
+
+def next_unlabeled_index(df: pd.DataFrame, label_cols: List[str], start_idx: int) -> Optional[int]:
+    mask = df[label_cols].isna().all(axis=1) | (df[label_cols] == "").all(axis=1)
     later = mask[mask.index > start_idx]
     true_indices = later.index[later]
     if len(true_indices) > 0:
@@ -190,37 +197,57 @@ def persist(df: pd.DataFrame):
     if st.session_state.source_mode == "path" and st.session_state.save_path:
         safe_write_csv(df, st.session_state.save_path)
 
-def apply_label(label: str):
+def apply_label(label: str, col_idx: int):
     df = st.session_state.df
     cfg = st.session_state.cfg
     i = st.session_state.row_index
     if df is None or not (0 <= i < len(df)):
         return
-    df.at[i, cfg.label_column] = label
+    # Apply label to only the specific column
+    df.at[i, cfg.label_columns[col_idx]] = label
     persist(df)
-    next_idx = next_unlabeled_index(df, cfg.label_column, i)
-    if next_idx is None:
-        save_checkpoint(cfg.project_name, cfg.csv_path if st.session_state.source_mode == "path" else None, Checkpoint(index=i))
-        st.success("All rows are labeled. 🎉")
-        return
-    st.session_state.row_index = next_idx
-    save_checkpoint(cfg.project_name, cfg.csv_path if st.session_state.source_mode == "path" else None, Checkpoint(index=next_idx))
+    
+    # Check if all columns are filled for this row
+    all_filled = all(
+        pd.notna(df.at[i, col]) and df.at[i, col] != "" 
+        for col in cfg.label_columns
+    )
+    
+    if all_filled:
+        # All columns filled, move to next unlabeled row
+        next_idx = next_unlabeled_index(df, cfg.label_columns, i)
+        if next_idx is None:
+            save_checkpoint(cfg.project_name, cfg.csv_path if st.session_state.source_mode == "path" else None, Checkpoint(index=i))
+            st.success("All rows are labeled. 🎉")
+            return
+        st.session_state.row_index = next_idx
+        save_checkpoint(cfg.project_name, cfg.csv_path if st.session_state.source_mode == "path" else None, Checkpoint(index=next_idx))
+    
     st.rerun()
 
-def undo_last():
+def reset_row_labels():
     df = st.session_state.df
     cfg = st.session_state.cfg
     i = st.session_state.row_index
     if df is None:
         return
-    if df.at[i, cfg.label_column] != "":
-        df.at[i, cfg.label_column] = ""
-    else:
-        prev = max(0, i - 1)
-        df.at[prev, cfg.label_column] = ""
-        st.session_state.row_index = prev
+    for col in cfg.label_columns:
+        df.at[i, col] = ""
     persist(df)
-    st.rerun()
+
+def undo_last_annotation():
+    df = st.session_state.df
+    cfg = st.session_state.cfg
+    i = st.session_state.row_index
+    if df is None or i <= 0:
+        return
+    # Go to previous row
+    prev_idx = max(0, i - 1)
+    st.session_state.row_index = prev_idx
+    # Clear labels for that previous row
+    for col in cfg.label_columns:
+        df.at[prev_idx, col] = ""
+    persist(df)
 
 def main():
     st.set_page_config(page_title=APP_TITLE, page_icon="🎛️", layout="wide")
@@ -237,8 +264,15 @@ def main():
 
         cfg.project_name = st.text_input("Project name", value=cfg.project_name)
         cfg.link_column  = st.text_input("Link column", value=cfg.link_column)
-        cfg.id_column    = st.text_input("ID column (TikTok numeric ID)", value=cfg.id_column)
-        cfg.label_column = st.text_input("Label column", value=cfg.label_column)
+        cfg.id_column    = st.text_input("ID column (TikTok nueric ID)", value=cfg.id_column)
+        label_columns_text = st.text_input("Label columns (comma-separated)", value=", ".join(cfg.label_columns))
+        
+        cfg.label_columns = [x.strip() for x in label_columns_text.split(",") if x.strip()]
+
+        prompts_text = st.text_area("Prompts (comma-separated)", value=", ".join(cfg.prompts))
+        prompts = [x.strip() for x in prompts_text.split(",") if x.strip()]
+        if prompts:
+            cfg.prompts = prompts
 
         labels_text = st.text_area("Labels (comma-separated)", value=", ".join(cfg.labels))
         labels = [x.strip() for x in labels_text.split(",") if x.strip()]
@@ -262,16 +296,17 @@ def main():
                 if cfg.link_column not in df.columns and cfg.id_column not in df.columns:
                     st.error(f"Neither link column '{cfg.link_column}' nor ID column '{cfg.id_column}' found. Columns: {list(df.columns)}")
                 else:
-                    df = ensure_columns(df, cfg.label_column)
+                    for label_col in cfg.label_columns:
+                        df = ensure_columns(df, label_col)
                     st.session_state.df = df
                     cfg.csv_path = csv_path or None
                     ckpt = load_checkpoint(cfg.project_name, cfg.csv_path if st.session_state.source_mode == "path" else None)
-                    start = first_unlabeled_index(df, cfg.label_column)
+                    start = first_unlabeled_index(df, cfg.label_columns)
                     if 0 <= ckpt.index < len(df):
-                        if pd.isna(df.at[ckpt.index, cfg.label_column]) or df.at[ckpt.index, cfg.label_column] == "":
+                        if df.loc[ckpt.index, cfg.label_columns].isna().all() or (df.loc[ckpt.index, cfg.label_columns] == "").all():
                             start = ckpt.index
                         else:
-                            nu = next_unlabeled_index(df, cfg.label_column, ckpt.index)
+                            nu = next_unlabeled_index(df, cfg.label_columns, ckpt.index)
                             if nu is not None:
                                 start = nu
                     st.session_state.row_index = start
@@ -307,7 +342,7 @@ def main():
     left, right = st.columns([3, 2], gap="large")
 
     with left:
-        st.markdown(f"**Row:** {i+1} / {len(df)}  •  **Label column:** `{cfg.label_column}`   •  **TikTok ID:** {tiktok_id}")
+        st.markdown(f"**Row:** {i+1} / {len(df)}  •  **Label columns:** `{', '.join(cfg.label_columns)}`   •  **TikTok ID:** {tiktok_id}")
 
         render_video(tiktok_id=tiktok_id, url=url, external_only=st.session_state.external_mode)
 
@@ -326,18 +361,30 @@ def main():
             st.markdown("**Description:**")
             st.write(description)
         
-        st.subheader("Labels")
-        cols = st.columns(2)
-        for idx, lab in enumerate(cfg.labels):
-            if cols[idx % 2].button(lab, key=f"label_btn_{idx}", use_container_width=True):
-                apply_label(lab)
+        if cfg.prompts:
+            for i, prompt in enumerate(cfg.prompts):
+                current_value = df.at[st.session_state.row_index, cfg.label_columns[i]] if pd.notna(df.at[st.session_state.row_index, cfg.label_columns[i]]) else ""
+                status = f" ✓ ({current_value})" if current_value else " ☐"
+                st.markdown(f"{i+1}. {prompt}{status}")
+                cols = st.columns(2)
+                for k, lab in enumerate(cfg.labels):
+                    is_selected = lab == current_value
+                    if is_selected:
+                        cols[k % 2].markdown(
+                            f"<button style='width: 100%; padding: 6px; background-color: #1f77e8; color: white; border: none; border-radius: 4px; cursor: pointer; font-size: 16px;'>{lab}</button>",
+                            unsafe_allow_html=True
+                        )
+                    else:
+                        if cols[k % 2].button(lab, key=f"label_{i}_btn_{k}", use_container_width=True):
+                            apply_label(lab, i)
 
         nav1, nav2, nav3 = st.columns(3)
-        if nav1.button("⟸ Prev", disabled=(i <= 0)):
-            st.session_state.row_index = max(0, i - 1)
-            st.rerun()
+        # if nav1.button("⟸ Prev", disabled=(i <= 0)):
+        #     reset_row_labels()
+        #     st.session_state.row_index = max(0, i - 1)
+        #     st.rerun()
         if nav2.button("Skip ➜"):
-            nu = next_unlabeled_index(df, cfg.label_column, i)
+            nu = next_unlabeled_index(df, cfg.label_columns, i)
             if nu is None:
                 st.success("No more unlabeled rows after this one.")
             else:
@@ -345,7 +392,8 @@ def main():
                 save_checkpoint(cfg.project_name, cfg.csv_path if st.session_state.source_mode == "path" else None, Checkpoint(index=nu))
                 st.rerun()
         if nav3.button("Undo last"):
-            undo_last()
+            undo_last_annotation()
+            st.rerun()
 
         st.markdown("---")
         if st.session_state.source_mode == "path" and st.session_state.save_path:

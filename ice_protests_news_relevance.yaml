@@ -1,0 +1,15 @@
+project_name: "ICE_Protests"
+link_column: "your_video_link"
+label_columns:
+  - "unavailable"
+  - "ice_relevance"
+  - "protest_relevance"
+  - "news_relevance"
+prompts:
+  - "Is this video unavailable? (Yes/No)"
+  - "Is this video related to ICE (irrespective of the protests)? (Yes/No)"
+  - "Is this video related specifically to the LA protests against ICE? (Yes/No)"
+  - "Is this video related to or published by a news organization? (Yes/No)"
+labels:
+  - "Yes"
+  - "No"
